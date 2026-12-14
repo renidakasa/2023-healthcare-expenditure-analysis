@@ -1,0 +1,858 @@
+---
+title: "U.S. Healthcare Expenditure Analysis"
+author: "Renida Kasa"
+date: "`r Sys.Date()`"
+output: openintro::lab_report
+---
+# U.S. Healthcare Expenditure Analysis
+
+# Research Questions:
+
+1. Healthcare expenditure by age group.
+2. Healthcare expenditure by income level.
+3. Differences in spending by insurance coverage.
+4. Hospital and physician service utilization.
+5. Out-of-pocket expenses versus insurance payments.
+6. Factors associated with unusually high annual healthcare spending.
+
+
+- summary() shows the minimum, median, mean, and maximum values.
+- x < 0 checks whether any observations contain negative values.
+- sum() counts how many negative values appear in each variable.
+
+
+# 1. Load Packages
+
+```{r}
+library(tidyverse)
+library(haven)
+library(DataExplorer)
+library(highcharter)
+library(corrr)
+library(kableExtra)
+library(MLmetrics)
+library(survey)
+
+```
+
+# 2. Download and Import Dataset
+
+```{r}
+download.file(
+  "https://meps.ahrq.gov/data_files/pufs/h251/h251dta.zip",
+  destfile = "Data/h251dta.zip",
+  mode = "wb"
+)
+
+unzip("Data/h251dta.zip", exdir = "data")
+```
+
+```{r}
+meps_df <- read_dta("data/h251.dta")
+```
+
+
+
+# 3. Initial Data Exploration
+
+
+```{r}
+dim(meps_df)
+
+names(meps_df)
+
+head(meps_df)
+```
+```{r}
+# Searching for variables related to expenditures
+grep(
+  "EXP|PAY|TOT|OOP",
+  names(meps_df),
+  value = TRUE,
+  ignore.case = TRUE
+)
+```
+```{r}
+key_variables <- c(
+  "TOTEXP23",
+  "TOTSLF23",
+  "TOTMCR23",
+  "TOTMCD23",
+  "TOTPRV23",
+  "TOTTCH23"
+)
+
+for (var in key_variables) {
+  cat("\n", var, ": ")
+  print(attr(meps_df[[var]], "label"))
+}
+```
+```{r}
+key_variables <- c(
+  "TOTEXP23", "TOTSLF23", "TOTMCR23",
+  "TOTMCD23", "TOTPRV23", "TOTTCH23"
+)
+
+summary(meps_df[key_variables])
+```
+
+```{r}
+sapply(meps_df[key_variables], function(x) {
+  sum(x < 0, na.rm = TRUE)
+})
+```
+
+
+```{r}
+sapply(
+  meps_df[c(
+    "TOTEXP23",
+    "TOTSLF23",
+    "TOTMCR23",
+    "TOTMCD23",
+    "TOTPRV23",
+    "TOTTCH23"
+  )],
+  function(x) sum(x < 0, na.rm = TRUE)
+)
+```
+
+```{r}
+weight_variables <- c("PERWT23F", "VARSTR", "VARPSU")
+
+meps_df %>%
+  select(all_of(weight_variables)) %>%
+  summary()
+```
+
+```{r}
+sum(meps_df$PERWT23F == 0, na.rm = TRUE)
+```
+
+```{r}
+sum(meps_df$PERWT23F > 0, na.rm = TRUE)
+```
+
+```{r}
+meps_analysis <- meps_df %>%
+  filter(PERWT23F > 0)
+
+dim(meps_analysis)
+```
+
+```{r}
+#Selecting demographics to use:
+grep(
+  "AGE|SEX|INCOME|POV|EDUC|INSUR",
+  names(meps_analysis),
+  value = TRUE,
+  ignore.case = TRUE
+)
+```
+```{r}
+demographic_variables <- c(
+  "AGE23X",
+  "SEX",
+  "EDUCYR",
+  "POVCAT23",
+  "POVLEV23",
+  "WAGEP23X",
+  "INSURC23"
+)
+
+sapply(
+  meps_analysis[demographic_variables],
+  function(x) attr(x, "label")
+)
+```
+
+```{r}
+summary(
+  meps_analysis[c(
+    "AGE23X",
+    "SEX",
+    "EDUCYR",
+    "POVCAT23",
+    "POVLEV23",
+    "WAGEP23X",
+    "INSURC23"
+  )]
+)
+```
+```{r}
+#does any recoding need to be done for sex pov or insur
+table(meps_analysis$SEX, useNA = "ifany")
+table(meps_analysis$POVCAT23, useNA = "ifany")
+table(meps_analysis$INSURC23, useNA = "ifany")
+```
+
+```{r}
+#age educyr or povlev
+table(meps_analysis$AGE23X, useNA = "ifany")
+table(meps_analysis$EDUCYR, useNA = "ifany")
+table(meps_analysis$POVLEV23, useNA = "ifany")
+```
+```{r}
+#checking values against the coded values -1, -7, and -8, then replacing with NA if it is none of those
+meps_analysis <- meps_analysis %>%
+  mutate(
+    AGE23X_clean = na_if(AGE23X, -1),
+
+    EDUCYR_clean = if_else(
+      EDUCYR %in% c(-1, -7, -8),
+      NA_real_,
+      as.numeric(EDUCYR)
+    )
+  )
+
+
+summary(meps_analysis[c(
+  "AGE23X_clean",
+  "EDUCYR_clean",
+  "POVLEV23"
+)])
+```
+
+```{r}
+summary(meps_analysis[c(
+  "AGE23X_clean",
+  "EDUCYR_clean",
+  "POVLEV23"
+)])
+```
+
+```{r}
+attr(meps_analysis$POVLEV23, "labels") #values associated with coded values
+
+attr(meps_analysis$POVLEV23, "label") #values descriptive label
+```
+
+```{r}
+#inspecting the negative value for povlev
+meps_analysis %>%
+  filter(POVLEV23 < 0) %>%
+  select(DUPERSID, POVLEV23, POVCAT23, WAGEP23X, TOTEXP23) 
+```
+
+```{r}
+# converting to NA
+#this record indicates no income but there are medical expenditures. the negative value is questionable
+
+meps_analysis <- meps_analysis %>%
+  mutate(
+    POVLEV23_clean = if_else(
+      POVLEV23 < 0,
+      NA_real_,
+      POVLEV23
+    )
+  )
+```
+
+```{r}
+summary(meps_analysis$POVLEV23_clean)
+
+sum(is.na(meps_analysis$POVLEV23_clean))
+```
+
+```{r}
+#now the categorical variables:
+
+attr(meps_analysis$SEX, "labels")
+attr(meps_analysis$POVCAT23, "labels")
+attr(meps_analysis$INSURC23, "labels")
+```
+
+```{r}
+table(meps_analysis$SEX, useNA = "ifany")
+table(meps_analysis$POVCAT23, useNA = "ifany")
+table(meps_analysis$INSURC23, useNA = "ifany")
+```
+
+
+```{r}
+#creating 3 new columns
+meps_analysis <- meps_analysis %>%
+  mutate(
+    SEX_clean = haven::as_factor(SEX),
+    POVCAT23_clean = haven::as_factor(POVCAT23),
+    INSURC23_clean = haven::as_factor(INSURC23)
+  ) 
+
+meps_analysis <- meps_analysis %>%
+  mutate(
+    SEX_clean = droplevels(SEX_clean),
+    POVCAT23_clean = droplevels(POVCAT23_clean),
+    INSURC23_clean = droplevels(INSURC23_clean)
+  )
+```
+
+```{r}
+str(meps_analysis[c(
+  "SEX_clean",
+  "POVCAT23_clean",
+  "INSURC23_clean"
+)])
+```
+
+```{r}
+table(meps_analysis$INSURC23_clean)
+```
+
+```{r}
+meps_analysis %>%
+  summarise(
+    total_people = n(),
+    zero_expenditure = sum(TOTEXP23 == 0),
+    zero_percentage = mean(TOTEXP23 == 0) * 100,
+    mean_expenditure = mean(TOTEXP23),
+    median_expenditure = median(TOTEXP23),
+    sd_expenditure = sd(TOTEXP23)
+  )
+```
+
+```{r}
+meps_analysis %>%
+  summarise(
+    total_people = n(),
+    zero_expenditure = sum(TOTEXP23 == 0),
+    zero_percentage = mean(TOTEXP23 == 0) * 100,
+    mean_expenditure = mean(TOTEXP23),
+    median_expenditure = median(TOTEXP23),
+    sd_expenditure = sd(TOTEXP23)
+  )
+```
+
+```{r}
+quantile(
+  meps_analysis$TOTEXP23,
+  probs = c(0, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99, 1)
+)
+```
+
+Healthcare expenditure is highly unevenly distributed, with a small proportion of individuals accounting for exceptionally high annual spending.
+This also explains why our mean ($8,536) is so much higher than our median ($1,879).
+
+```{r}
+library(ggplot2)
+
+ggplot(meps_analysis, aes(x = TOTEXP23)) +
+  geom_histogram(bins = 50, fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribution of Annual Healthcare Expenditures",
+    x = "Annual Healthcare Expenditure ($)",
+    y = "Number of Individuals"
+  ) +
+  theme_minimal()
+```
+Right skewed data due to those high expendatures
+
+```{r}
+ggplot(meps_analysis, aes(x = TOTEXP23)) +
+  geom_histogram(
+    bins = 50,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  coord_cartesian(
+    xlim = c(
+      0,
+      quantile(meps_analysis$TOTEXP23, 0.99)
+    )
+  ) +
+  labs(
+    title = "Distribution of Annual Healthcare Expenditures",
+    subtitle = "Zoomed in on the central 99% of observations",
+    x = "Annual Healthcare Expenditure ($)",
+    y = "Number of Individuals"
+  ) +
+  theme_minimal()
+```
+
+This visual works better to easily demonstrate the annual healthcare expenditures.
+
+```{r}
+#grouping ages:
+meps_analysis <- meps_analysis %>%
+  mutate(
+    age_group = cut(
+      AGE23X_clean,
+      breaks = c(0, 17, 34, 49, 64, 74, Inf),
+      labels = c(
+        "0-17",
+        "18-34",
+        "35-49",
+        "50-64",
+        "65-74",
+        "75+"
+      ),
+      include.lowest = TRUE
+    )
+  )
+```
+
+```{r}
+age_spending <- meps_analysis %>%
+  group_by(age_group) %>%
+  summarise(
+    people = n(),
+    mean_spending = mean(TOTEXP23),
+    median_spending = median(TOTEXP23),
+    .groups = "drop"
+  )
+
+age_spending
+```
+
+```{r}
+ggplot(
+  age_spending %>% filter(!is.na(age_group)),
+  aes(x = age_group, y = median_spending)
+) +
+  geom_col(fill = "steelblue") +
+  labs(
+    title = "Median Annual Healthcare Expenditure by Age",
+    x = "Age Group",
+    y = "Median Annual Expenditure ($)"
+  ) +
+  theme_minimal()
+```
+
+In the 2023 MEPS sample, both mean and median annual healthcare expenditures generally increased with age. Individuals aged 75+ had the highest observed spending, while children aged 0–17 had the lowest.
+
+
+```{r}
+income_spending <- meps_analysis %>%
+  group_by(POVCAT23_clean) %>%
+  summarise(
+    people = n(),
+    mean_spending = mean(TOTEXP23),
+    median_spending = median(TOTEXP23),
+    .groups = "drop"
+  )
+
+income_spending
+```
+
+```{r}
+insurance_spending <- meps_analysis %>%
+  group_by(INSURC23_clean) %>%
+  summarise(
+    people = n(),
+    mean_spending = mean(TOTEXP23),
+    median_spending = median(TOTEXP23),
+    .groups = "drop"
+  )
+
+insurance_spending
+```
+
+```{r}
+#looking at the weights
+meps_design <- svydesign(
+  ids = ~VARPSU,
+  strata = ~VARSTR,
+  weights = ~PERWT23F,
+  data = meps_analysis,
+  nest = TRUE
+)
+```
+
+```{r}
+#weighted avg
+svymean(
+  ~TOTEXP23,
+  design = meps_design #design tells R which survey design to use when calculating statistics.
+)
+```
+The weighted estimate is approximately $1,048 lower than our unweighted mean.
+
+
+```{r}
+#weighted spending by age
+age_weighted <- svyby(
+  ~TOTEXP23,
+  ~age_group,
+  design = meps_design,
+  FUN = svymean,
+  na.rm = TRUE
+)
+
+age_weighted
+```
+
+Average annual healthcare expenditure increases as age group increases The weighted mean for adults aged 75+ is approximately 5.7 times that of children aged 0–17.
+
+
+```{r}
+income_weighted <- svyby(
+  ~TOTEXP23,
+  ~POVCAT23_clean,
+  design = meps_design,
+  FUN = svymean,
+  na.rm = TRUE
+)
+
+income_weighted
+```
+
+High-income individuals have the highest average expenditure: ~$8,358 annually.
+Near-poor individuals have the second-highest average: ~ $7,449.
+Low-income individuals have the lowest average: ~ $6,234.
+
+```{r}
+#insurnce
+
+insurance_weighted <- svyby(
+  ~TOTEXP23,
+  ~INSURC23_clean,
+  design = meps_design,
+  FUN = svymean,
+  na.rm = TRUE
+)
+
+insurance_weighted
+```
+Uninsured individuals have much lower average expenditures.
+
+
+
+```{r}
+#source of money for healthcare costs
+
+payment_variables <- c(
+  "TOTSLF23",
+  "TOTMCR23",
+  "TOTMCD23",
+  "TOTPRV23",
+  "TOTVA23",
+  "TOTTRI23",
+  "TOTOFD23",
+  "TOTSTL23",
+  "TOTWCP23",
+  "TOTOSR23"
+)
+
+payment_results <- map_dfr(
+  payment_variables,
+  function(variable) {
+
+    result <- svymean(
+      as.formula(paste0("~", variable)),
+      design = meps_design
+    )
+
+    tibble(
+      payment_source = variable,
+      weighted_mean = as.numeric(coef(result)),
+      standard_error = as.numeric(SE(result))
+    )
+  }
+)
+
+payment_results
+```
+
+
+```{r}
+#dxefining high expenditure as the top 10%
+
+expenditure_cutoff <- quantile(
+  meps_analysis$TOTEXP23,
+  0.90,
+  na.rm = TRUE
+)
+
+meps_analysis <- meps_analysis %>%
+  mutate(
+    high_expenditure = if_else(
+      TOTEXP23 >= expenditure_cutoff,
+      "High expenditure",
+      "Other"
+    )
+  )
+
+table(meps_analysis$high_expenditure)
+```
+
+```{r}
+#high expenditure by age group
+
+high_exp_age <- meps_analysis %>%
+  filter(high_expenditure == "High expenditure") %>%
+  count(age_group) %>%
+  mutate(
+    percentage = n / sum(n) * 100
+  )
+
+high_exp_age
+```
+
+```{r}
+age_high_exp_rate <- meps_analysis %>%
+  group_by(age_group) %>%
+  summarise(
+    total_people = n(),
+    high_exp_people = sum(high_expenditure == "High expenditure"),
+    high_exp_percentage = high_exp_people / total_people * 100,
+    .groups = "drop"
+  )
+
+age_high_exp_rate
+```
+
+```{r}
+#adding weights again
+weighted_cutoff <- svyquantile(
+  ~TOTEXP23,
+  design = meps_design,
+  quantiles = 0.90,
+  na.rm = TRUE,
+  ci = TRUE
+)
+
+weighted_cutoff
+```
+```{r}
+
+#weighted high expenditure
+meps_analysis <- meps_analysis %>%
+  mutate(
+    high_expenditure_weighted = if_else(
+      TOTEXP23 >= 18330,
+      1,
+      0
+    )
+  )
+```
+
+```{r}
+meps_design <- svydesign(
+  ids = ~VARPSU,
+  strata = ~VARSTR,
+  weights = ~PERWT23F,
+  data = meps_analysis,
+  nest = TRUE
+)
+```
+
+
+```{r}
+#weighted high expenditure by age
+high_exp_age_weighted <- svyby(
+  ~high_expenditure_weighted,
+  ~age_group,
+  design = subset(meps_design, !is.na(age_group)),
+  FUN = svymean,
+  na.rm = TRUE
+)
+
+high_exp_age_weighted
+```
+Survey-weighted analysis of 2023 MEPS data showed a clear age gradient in high healthcare expenditures. Approximately 26.4% of adults aged 75 and older had annual healthcare expenditures of at least $18,330, compared with 3.3% of children aged 0–17.
+
+
+```{r}
+#some checks before exporting
+
+overall_summary <- tibble(
+  sample_size = nrow(meps_analysis),
+  weighted_mean = as.numeric(
+    coef(svymean(~TOTEXP23, meps_design))
+  ),
+  standard_error = as.numeric(
+    SE(svymean(~TOTEXP23, meps_design))
+  ),
+  weighted_90th_percentile = 18330,
+  zero_expenditure_percentage = mean(
+    meps_analysis$TOTEXP23 == 0
+  ) * 100
+)
+
+overall_summary
+
+
+age_weighted
+
+income_weighted
+insurance_weighted
+```
+```{r}
+#adding weighted 0 expenditure
+
+zero_weighted <- svymean(
+  ~I(TOTEXP23 == 0),
+  design = meps_design
+)
+
+zero_weighted
+```
+
+
+```{r}
+payment_results
+high_exp_age_weighted
+```
+
+```{r}
+payment_results
+high_exp_age_weighted
+```
+
+
+```{r}
+#Renaming variables before exporting
+payment_results <- payment_results %>%
+  mutate(
+    payment_source = recode(
+      payment_source,
+      "TOTSLF23" = "Out-of-pocket",
+      "TOTMCR23" = "Medicare",
+      "TOTMCD23" = "Medicaid",
+      "TOTPRV23" = "Private insurance",
+      "TOTVA23" = "VA/CHAMPVA",
+      "TOTTRI23" = "TRICARE",
+      "TOTOFD23" = "Other federal",
+      "TOTSTL23" = "Other state/local",
+      "TOTWCP23" = "Workers compensation",
+      "TOTOSR23" = "Other unclassified"
+    )
+  )
+
+payment_results
+
+
+age_spending <- age_weighted %>%
+  rename(
+    age_group = age_group,
+    weighted_mean_spending = TOTEXP23,
+    standard_error = se
+  )
+
+age_spending
+```
+
+```{r}
+income_spending <- as.data.frame(income_weighted) %>%
+  rename(
+    income_category = POVCAT23_clean,
+    weighted_mean_spending = TOTEXP23,
+    standard_error = se
+  )
+
+insurance_spending <- as.data.frame(insurance_weighted) %>%
+  rename(
+    insurance_category = INSURC23_clean,
+    weighted_mean_spending = TOTEXP23,
+    standard_error = se
+  )
+```
+
+```{r}
+income_spending <- as.data.frame(income_weighted) %>%
+  rename(
+    income_category = POVCAT23_clean,
+    weighted_mean_spending = TOTEXP23,
+    standard_error = se
+  )
+
+insurance_spending <- as.data.frame(insurance_weighted) %>%
+  rename(
+    insurance_category = INSURC23_clean,
+    weighted_mean_spending = TOTEXP23,
+    standard_error = se
+  )
+```
+
+
+
+```{r}
+high_expenditure_age <- as.data.frame(high_exp_age_weighted) %>%
+  rename(
+    weighted_high_expenditure_rate = high_expenditure_weighted,
+    standard_error = se
+  ) %>%
+  mutate(
+    weighted_high_expenditure_percentage =
+      weighted_high_expenditure_rate * 100
+  )
+```
+
+
+```{r}
+overall_summary <- tibble(
+  sample_size = nrow(meps_analysis),
+  weighted_mean_expenditure = 7487.262,
+  standard_error = 173.3692,
+  weighted_90th_percentile = 18330,
+  weighted_zero_expenditure_percentage =
+    as.numeric(coef(zero_weighted)[2]) * 100
+)
+
+overall_summary
+```
+
+```{r}
+income_spending
+insurance_spending
+high_expenditure_age
+overall_summary
+```
+```{r}
+#Exporting
+dir.create("powerbi_exports", showWarnings = FALSE)
+
+write.csv(overall_summary, "powerbi_exports/overall_summary.csv", row.names = FALSE)
+write.csv(age_spending, "powerbi_exports/age_spending.csv", row.names = FALSE)
+write.csv(income_spending, "powerbi_exports/income_spending.csv", row.names = FALSE)
+write.csv(insurance_spending, "powerbi_exports/insurance_spending.csv", row.names = FALSE)
+write.csv(payment_results, "powerbi_exports/payment_sources.csv", row.names = FALSE)
+write.csv(high_expenditure_age, "powerbi_exports/high_expenditure_age.csv", row.names = FALSE)
+
+
+list.files("powerbi_exports")
+```
+
+
+
+```{r}
+#exporting the actual data
+
+ meps_dashboard_data <- meps_analysis %>%
+  select(
+    age_group,
+    POVCAT23_clean,
+    INSURC23_clean,
+    TOTEXP23,
+    PERWT23F,
+    TOTSLF23,
+    TOTMCR23,
+    TOTMCD23,
+    TOTPRV23,
+    TOTVA23,
+    TOTTRI23,
+    TOTOFD23,
+    TOTSTL23,
+    TOTWCP23,
+    TOTOSR23,
+    high_expenditure_weighted
+  )
+
+dim(meps_dashboard_data)
+head(meps_dashboard_data)
+
+write.csv(
+  meps_dashboard_data,
+  "powerbi_exports/meps_dashboard_data.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  meps_dashboard_data,
+  "powerbi_exports/meps_dashboard_data.csv",
+  row.names = FALSE
+)
+
+```
+
+
+
