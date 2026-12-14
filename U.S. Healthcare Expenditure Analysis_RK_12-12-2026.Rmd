@@ -6,20 +6,12 @@ output: openintro::lab_report
 ---
 # U.S. Healthcare Expenditure Analysis
 
-# Research Questions:
+# Exploration goals:
 
 1. Healthcare expenditure by age group.
 2. Healthcare expenditure by income level.
 3. Differences in spending by insurance coverage.
-4. Hospital and physician service utilization.
-5. Out-of-pocket expenses versus insurance payments.
-6. Factors associated with unusually high annual healthcare spending.
-
-
-- summary() shows the minimum, median, mean, and maximum values.
-- x < 0 checks whether any observations contain negative values.
-- sum() counts how many negative values appear in each variable.
-
+4. Out-of-pocket expenses versus insurance payments.
 
 # 1. Load Packages
 
@@ -53,7 +45,7 @@ meps_df <- read_dta("data/h251.dta")
 
 
 
-# 3. Initial Data Exploration
+# 3. Data Exploration
 
 
 ```{r}
